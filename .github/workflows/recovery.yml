@@ -54,7 +54,7 @@ jobs:
     - name: Clone Device Tree
       run: |
         cd workspace
-        git clone https://github.com/${{ github.repository }} -b ${{ github.ref_name }} $DEVICE_PATH
+        git clone https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git -b ${{ github.ref_name }} $DEVICE_PATH
 
     - name: Build Recovery Image
       run: |
