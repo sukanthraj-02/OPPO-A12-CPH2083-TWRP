@@ -1,0 +1,89 @@
+name: Recovery Builder
+
+on:
+  workflow_dispatch:
+
+env:
+  MANIFEST_URL: 'https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git'
+  MANIFEST_BRANCH: 'twrp-9.0'
+  DEVICE_NAME: 'CPH2083'
+  DEVICE_PATH: 'device/oppo/CPH2083'
+  COMMON_LUNCH_CHOICE: 'omni_CPH2083-eng'
+  BUILD_TARGET: 'recoveryimage'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Cleanup Runner Space
+      run: |
+        sudo rm -rf /usr/share/dotnet
+        sudo rm -rf /etc/mysql
+        sudo rm -rf /etc/php
+        sudo rm -rf /usr/local/lib/android
+        sudo apt-get clean
+        
+    - name: Install Build Tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y bc build-essential zip curl libc6-dev-i386 lib32ncurses-dev libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip gperf python2.7 python3 git libtinfo5 libncurses5
+        sudo ln -sf /usr/bin/python2.7 /usr/bin/python2
+        sudo ln -sf /usr/bin/python2.7 /usr/bin/python
+
+    - name: Set up Google Repo Tool
+      run: |
+        mkdir -p ~/bin
+        curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+        chmod a+x ~/bin/repo
+        sudo ln -sf ~/bin/repo /usr/bin/repo
+
+    - name: Initialize Repo Manifest & Sync Source
+      run: |
+        mkdir workspace
+        cd workspace
+        git config --global user.name "cook45"
+        git config --global user.email "cook45@partners.clack"
+        repo init --depth=1 -u $MANIFEST_URL -b $MANIFEST_BRANCH
+        repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+
+    - name: Clone Device Tree
+      run: |
+        cd workspace
+        git clone https://github.com/${{ github.repository }} -b ${{ github.ref_name }} $DEVICE_PATH
+
+    - name: Build Recovery Image
+      run: |
+        cd workspace
+        export ALLOW_MISSING_DEPENDENCIES=true
+        source build/envsetup.sh
+        lunch $COMMON_LUNCH_CHOICE
+        make -j$(nproc --all) $BUILD_TARGET 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+
+    - name: Commit Build Log
+      if: always()
+      run: |
+        if [ -f workspace/build.log ]; then
+          tail -n 1000 workspace/build.log > build_log.txt
+        else
+          echo "No build.log found" > build_log.txt
+        fi
+        if [ -f workspace/out/target/product/CPH2083/recovery.img ]; then
+          cp workspace/out/target/product/CPH2083/recovery.img recovery.img
+          git add recovery.img
+        fi
+        git config --global user.name "github-actions[bot]"
+        git config --global user.email "github-actions[bot]@users.noreply.github.com"
+        git add build_log.txt
+        git commit -m "build status update [skip ci]" || true
+        git push origin HEAD:${{ github.ref_name }} || true
+
+    - name: Upload Recovery Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: twrp-CPH2083
+        path: workspace/out/target/product/CPH2083/recovery.img
