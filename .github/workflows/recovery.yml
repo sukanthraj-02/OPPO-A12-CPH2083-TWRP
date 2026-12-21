@@ -15,7 +15,7 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -27,7 +27,7 @@ jobs:
         sudo rm -rf /etc/php
         sudo rm -rf /usr/local/lib/android
         sudo apt-get clean
-        
+
     - name: Install Build Tools
       run: |
         sudo apt-get update
@@ -56,6 +56,31 @@ jobs:
         cd workspace
         git clone https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git -b ${{ github.ref_name }} $DEVICE_PATH
 
+    - name: Patch init to keep SELinux permissive
+      run: |
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path('workspace/system/core/init/selinux.cpp')
+        if not p.exists():
+            raise SystemExit('ERROR: workspace/system/core/init/selinux.cpp not found')
+
+        s = p.read_text()
+        needle = 'bool IsEnforcing() {'
+        if needle not in s:
+            raise SystemExit('ERROR: IsEnforcing() not found in selinux.cpp')
+
+        marker = 'CPH2083 permissive patch'
+        if marker not in s:
+            s = s.replace(
+                needle,
+                needle + '\n    return false; // ' + marker + ': keep SELinux permissive in recovery',
+                1,
+            )
+            p.write_text(s)
+        print('Patched IsEnforcing() to return false')
+        PY
+
     - name: Build Recovery Image
       run: |
         cd workspace
@@ -63,24 +88,6 @@ jobs:
         source build/envsetup.sh
         lunch $COMMON_LUNCH_CHOICE
         make -j$(nproc --all) $BUILD_TARGET 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
-
-    - name: Commit Build Log
-      if: always()
-      run: |
-        if [ -f workspace/build.log ]; then
-          tail -n 1000 workspace/build.log > build_log.txt
-        else
-          echo "No build.log found" > build_log.txt
-        fi
-        if [ -f workspace/out/target/product/CPH2083/recovery.img ]; then
-          cp workspace/out/target/product/CPH2083/recovery.img recovery.img
-          git add recovery.img
-        fi
-        git config --global user.name "github-actions[bot]"
-        git config --global user.email "github-actions[bot]@users.noreply.github.com"
-        git add build_log.txt
-        git commit -m "build status update [skip ci]" || true
-        git push origin HEAD:${{ github.ref_name }} || true
 
     - name: Upload Recovery Artifact
       uses: actions/upload-artifact@v4
